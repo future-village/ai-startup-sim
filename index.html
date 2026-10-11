@@ -1135,6 +1135,74 @@
     .event-options { gap:12px; }
     @media(min-width:861px){.cheer-toast{max-height:none;overflow:visible}.app{height:calc(100dvh - var(--toast-space,180px));box-sizing:border-box;overflow-y:auto}}
     @media(max-width:860px){.app{padding:12px;gap:16px}.topbar{padding:12px 0 16px}.panel.section{padding:16px}.brand-caption{font-size:12px;margin:6px 0}.big-card,.choice{padding:14px}}
+    .hidden-congrats[hidden] { display: none !important; }
+    .hidden-congrats {
+      position: fixed;
+      inset: 0;
+      z-index: 400;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(16, 23, 21, .78);
+      color-scheme: light dark;
+    }
+    .hidden-congrats-card {
+      width: min(560px, 100%);
+      max-height: calc(100dvh - 32px);
+      overflow: auto;
+      background: #F4F1EA;
+      color: #17211E;
+      border: 1px solid #17211E;
+      border-radius: 16px;
+      padding: 28px 22px 20px;
+      box-shadow: 0 16px 48px rgba(0, 0, 0, .35);
+    }
+    .hidden-congrats-kicker {
+      margin: 0 0 8px;
+      font-size: 13px;
+      letter-spacing: .14em;
+      color: #6A5A3E;
+    }
+    .hidden-congrats-card h2 {
+      margin: 0 0 12px;
+      font-size: clamp(22px, 6vw, 32px);
+      line-height: 1.35;
+      color: #17211E;
+    }
+    .hidden-congrats-card p {
+      margin: 0 0 12px;
+      font-size: 18px;
+      line-height: 1.6;
+      color: #17211E;
+    }
+    .hidden-congrats-close {
+      position: sticky;
+      bottom: 0;
+      width: 100%;
+      min-height: 48px;
+      margin-top: 8px;
+      font-size: 18px;
+      background: #17211E;
+      color: #F4F1EA;
+      border: 0;
+      border-radius: 10px;
+    }
+    @media (prefers-color-scheme: dark) {
+      .hidden-congrats-card {
+        background: #182120;
+        color: #F4F1EA;
+        border-color: #D4A463;
+      }
+      .hidden-congrats-kicker { color: #D4A463; }
+      .hidden-congrats-card h2,
+      .hidden-congrats-card p { color: #F4F1EA; }
+      .hidden-congrats-close { background: #D4A463; color: #17211E; }
+    }
+    .hidden-unlocked { margin-top: 14px; }
+    .hidden-unlocked h3 { margin: 0 0 8px; font-size: 16px; letter-spacing: 0; color: inherit; }
+    .hidden-unlocked ul { margin: 0; padding-left: 1.2em; }
+    .hidden-unlocked li { margin: 0 0 8px; font-size: 16px; line-height: 1.5; }
   </style>
 </head>
 <body>
@@ -1192,6 +1260,14 @@
     </section>
   </main>
   <div id="cheerToast" class="cheer-toast" aria-live="polite" aria-atomic="true"></div>
+  <div id="hiddenCongrats" class="hidden-congrats" hidden>
+    <div class="hidden-congrats-card" role="dialog" aria-modal="true" aria-labelledby="hiddenCongratsTitle">
+      <p class="hidden-congrats-kicker">隱藏事件</p>
+      <h2 id="hiddenCongratsTitle"></h2>
+      <div id="hiddenCongratsBody"></div>
+      <button type="button" class="hidden-congrats-close" id="hiddenCongratsClose">關閉</button>
+    </div>
+  </div>
 
   <!-- GAME_LOGIC_START -->
   <script id="game-logic">
@@ -3544,7 +3620,9 @@
         text: "容量提升到 " + buildingCapacity(next.buildings[building.id].level) + " 人，花費 " + cost + "。",
         delta: serializeDelta({ cash: -cost, valuation: Math.ceil(cost / 4) })
       });
-      return checkEnding(next);
+      next = checkEnding(next);
+      if (next.ending) return noteHiddenCongrats(next, state.quarter);
+      return next;
     }
 
     function quarterEconomy(state) {
@@ -3944,7 +4022,8 @@
         stats: clone(origin.stats),
         history: [],
         choiceLog: [],
-        chronicle: []
+        chronicle: [],
+        hiddenCongrats: []
       };
       state = applyEffects(state, packageInfo.effects);
       state = logEntry(state, { type: "start", title: "開局抽卡", text: origin.name + " + " + agentCards.map(function (id) { return (agentById(id) || AGENTS[0]).name; }).join(" / ") });
@@ -4109,7 +4188,7 @@
       if (baseDecision.id === "hire") next = addBuildingStaff(next, "rd_lab");
       next = recordDecisionUsage(next, baseDecision.id);
       next = recordDecisionHeadline(prepared, next, baseDecision);
-      if (next.ending) return next;
+      if (next.ending) return noteHiddenCongrats(next, state.quarter);
       next.rngStep += 1;
       next.pendingEvents = drawEvents(next);
       next.currentEvent = next.pendingEvents.shift() || null;
@@ -4144,15 +4223,79 @@
       next = recordChoice(next, state.quarter, "event", event.title, payload.label);
       next = recordEventHeadline(state, next, event, payload);
       if (!next.seenEvents.includes(event.id)) next.seenEvents.push(event.id);
-      if (next.ending) return next;
+      if (next.ending) return noteHiddenCongrats(next, state.quarter);
       next.currentEvent = next.pendingEvents.shift() || null;
       next.phase = next.currentEvent ? "event" : "settlement";
       return next.currentEvent ? next : settleQuarter(next);
     }
 
+    const HIDDEN_CONGRATS = [
+      { id: "sales_support_pair", title: "銷售客服閉環", body: "小業和安捏母湯把拿案和續約接成同一條線。銷售客服閉環，加上商務職能疊加。" },
+      { id: "devops_pair", title: "Code/Ops 自動交付", body: "Commit仙的 PR 有排程仔收尾。Code/Ops 自動交付啟動。" },
+      { id: "lab_stack", title: "研究與出貨共振", body: "Paper獸的題目被 Commit仙做成一個能交貨的版本。研究與出貨共振。" },
+      { id: "balanced_pod", title: "四職能小隊", body: "三張卡湊齊商務、產品、維運、研究。四職能小隊到齊。" },
+      { id: "service_to_product", title: "以服務養研發", body: "四個沒募資的季度，兩張企業 PoC 把公司養住。以服務養研發解鎖。" },
+      { id: "forward_deployed_engineers", title: "前線部署工程師", body: "算力額度和新 agent 同時在線。前線部署工程師解鎖。" },
+      { id: "stayed_independent", title: "留在獨立公司", body: "法務盆栽沒有把公司搬走。你留在獨立公司。" },
+      { id: "rd_lab_lv3", title: "研發實驗室擴建", body: "研發實驗室蓋到第 3 級。新來的人有位子坐了。" }
+    ];
+
+    function hiddenCongratsById(id) {
+      return HIDDEN_CONGRATS.find(function (item) { return item.id === id; }) || null;
+    }
+
+    function normalizeHiddenCongrats(input) {
+      const allowed = {};
+      HIDDEN_CONGRATS.forEach(function (item) { allowed[item.id] = true; });
+      const out = [];
+      const seen = {};
+      (Array.isArray(input) ? input : []).forEach(function (item) {
+        if (!item || !allowed[item.id] || seen[item.id]) return;
+        seen[item.id] = true;
+        const quarter = Math.floor(Number(item.quarter));
+        out.push({
+          id: item.id,
+          quarter: Number.isFinite(quarter) && quarter >= 1 ? Math.min(99, quarter) : 1
+        });
+      });
+      return out;
+    }
+
+    function hiddenCongratsMetIds(state) {
+      const have = {};
+      computeAgentSynergies(state && state.agentCards).forEach(function (rule) { have[rule.id] = true; });
+      const met = [];
+      if (have.revenue_loop && have.commercial_stack) met.push("sales_support_pair");
+      if (have.devops_pair) met.push("devops_pair");
+      if (have.lab_stack) met.push("lab_stack");
+      if (have.balanced_pod) met.push("balanced_pod");
+      if (strategyCardActive(state, "service_to_product")) met.push("service_to_product");
+      if (strategyCardActive(state, "forward_deployed_engineers")) met.push("forward_deployed_engineers");
+      if ((state.flags || []).indexOf("stayed_independent") >= 0) met.push("stayed_independent");
+      const lab = normalizeBuildings(state.buildings, state.seed).rd_lab;
+      if (lab && Number(lab.level) >= 3) met.push("rd_lab_lv3");
+      return met;
+    }
+
+    // 只追加清單。不呼叫 applyEffects，不改 stats / flags / strategyCards / buildings。
+    function noteHiddenCongrats(state, quarter) {
+      const next = clone(state);
+      const seen = {};
+      next.hiddenCongrats = normalizeHiddenCongrats(next.hiddenCongrats);
+      next.hiddenCongrats.forEach(function (item) { seen[item.id] = true; });
+      const played = Math.max(1, Math.floor(Number(quarter) || next.quarter || 1));
+      hiddenCongratsMetIds(next).forEach(function (id) {
+        if (seen[id]) return;
+        seen[id] = true;
+        next.hiddenCongrats.push({ id: id, quarter: played });
+      });
+      return next;
+    }
+
     function settleQuarter(state) {
       if (state.ending) return clone(state);
       let next = clone(state);
+      const playedQuarter = next.quarter;
       const economy = quarterEconomy(next);
       next.allocations = economy.allocations;
       next = applyEffects(next, economy.effects);
@@ -4161,6 +4304,7 @@
         title: "季結算",
         text: "收入 " + economy.revenue + "，燒錢 " + economy.burn + "，其中維護成本 " + economy.maintenance + "。"
       });
+      next = noteHiddenCongrats(next, playedQuarter);
       next.quarter += 1;
       next = applyTalentDemoDeadline(next);
       next.phase = "decision";
@@ -4328,6 +4472,7 @@
       merged.history = Array.isArray(saved.history) ? saved.history.slice(0, 10) : defaults.history;
       merged.chronicle = normalizeChronicle(saved.chronicle || []);
       merged.choiceLog = normalizeChoiceLog(saved.choiceLog);
+      merged.hiddenCongrats = normalizeHiddenCongrats(saved.hiddenCongrats);
       merged.stats = Object.assign({}, defaults.stats, saved.stats || {});
       STAT_KEYS.forEach(function (key) {
         const value = Number(merged.stats[key]);
@@ -4517,6 +4662,10 @@
       pressureSnapshot,
       companyChronicle,
       latestHeadline,
+      HIDDEN_CONGRATS,
+      hiddenCongratsById,
+      normalizeHiddenCongrats,
+      noteHiddenCongrats,
       simulate,
       autoDecision,
       autoEventOption
@@ -4895,6 +5044,7 @@
     }
 
     function setState(next, opts) {
+      const previous = state;
       state = L.migrateSave(next);
       if (opts && opts.newGame) { resultView=null; quarterStart=null; lastTrigger=null; storage.removeItem(RESULT_KEY); storage.removeItem("startup_v2_quarter"); storage.removeItem("startup_v2_trigger"); storage.removeItem("startup_v2_summary"); }
       if (resultView && (resultView.seed !== state.seed || resultView.gameId !== state.gameId)) resultView=null;
@@ -4903,6 +5053,7 @@
       save();
       syncSeedUrl();
       render();
+      showNewHiddenCongrats(previous, state);
     }
 
     // 手機上點完選項後，新的事件／決策卡常落在畫面外；把 feed 頂端捲回視窗內。
@@ -5185,13 +5336,45 @@
       }).join("");
     }
 
+    function hiddenCongratsHtml() {
+      const list = L.normalizeHiddenCongrats(state.hiddenCongrats);
+      const rows = list.map(function (item) {
+        const spec = L.hiddenCongratsById(item.id);
+        if (!spec) return "";
+        return "<li><b>" + escapeHtml(spec.title) + "</b>（第 " + item.quarter + " 季）<br>" + escapeHtml(spec.body) + "</li>";
+      }).join("");
+      return '<section class="hidden-unlocked"><h3>本局解鎖的隱藏事件</h3>' +
+        (rows ? "<ul>" + rows + "</ul>" : "<p>這一局沒有解開隱藏事件。</p>") + "</section>";
+    }
+
+    function showNewHiddenCongrats(previous, next) {
+      const before = {};
+      L.normalizeHiddenCongrats(previous && previous.hiddenCongrats).forEach(function (item) { before[item.id] = true; });
+      const fresh = L.normalizeHiddenCongrats(next && next.hiddenCongrats).filter(function (item) { return !before[item.id]; });
+      const root = document.getElementById("hiddenCongrats");
+      const title = document.getElementById("hiddenCongratsTitle");
+      const body = document.getElementById("hiddenCongratsBody");
+      if (!root || !title || !body || !fresh.length) return;
+      title.textContent = fresh.length === 1
+        ? ((L.hiddenCongratsById(fresh[0].id) || {}).title || "隱藏事件")
+        : "這一季解開 " + fresh.length + " 個隱藏事件";
+      body.replaceChildren();
+      fresh.forEach(function (item) {
+        const spec = L.hiddenCongratsById(item.id);
+        const block = document.createElement("p");
+        block.textContent = spec ? spec.body : "";
+        body.appendChild(block);
+      });
+      root.hidden = false;
+    }
+
     function renderEnding() {
       const ending = L.ENDINGS[state.ending] || L.ENDINGS.retired;
       const earned = state.legacyAwardDuplicate ? 0 : (state.legacyPointsEarned || L.legacyPointsForState(state));
       const important = state.history.slice(0, 5).map(function (h) {
         return '<div class="log-card"><b>Q' + h.quarter + " " + h.title + '</b><br>' + h.text + "</div>";
       }).join("");
-      els.feed.innerHTML = '<div class="ending-card">' + artImage(({ipo:'status_coin',quiet_exit:'status_coin',burnout:'status_threat'})[state.ending]) + '<h2>' + ending.title + '</h2><p>' + ending.line + '</p><p class="ending-reason"><b>為什麼結束：</b>' + escapeHtml(L.endingReason(state)) + '</p>' + (L.challengeResult(state, challenge) ? '<p class="challenge-result">' + escapeHtml(L.challengeResult(state, challenge)) + '</p>' : '') + '<div class="ending-meta"><div><span>撐過</span><b>' + escapeHtml(L.survivedText(state)) + '</b></div><div><span>最終估值</span><b>' + money(state.stats.valuation) + '</b></div><div><span>現金</span><b>' + money(state.stats.cash) + '</b></div><div><span>演練點數</span><b>+' + earned + '</b></div></div>' + pointsBreakdownHtml() + triggerHtml() + '<p><b>總評：</b>' + roast() + '</p><div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><button id="copyShareBtn">複製戰報</button><button id="copyLogBtn">複製完整紀錄</button><button class="primary" id="againBtn">再開一局</button><button id="sameSeedBtn">同種子重播</button></div><textarea id="shareText" class="share-text" rows="4" readonly hidden></textarea><details class="review-more"><summary>展開本局紀錄</summary><div class="review">' + unifiedReview() + '</div></details></div>';
+      els.feed.innerHTML = '<div class="ending-card">' + artImage(({ipo:'status_coin',quiet_exit:'status_coin',burnout:'status_threat'})[state.ending]) + '<h2>' + ending.title + '</h2><p>' + ending.line + '</p><p class="ending-reason"><b>為什麼結束：</b>' + escapeHtml(L.endingReason(state)) + '</p>' + hiddenCongratsHtml() + (L.challengeResult(state, challenge) ? '<p class="challenge-result">' + escapeHtml(L.challengeResult(state, challenge)) + '</p>' : '') + '<div class="ending-meta"><div><span>撐過</span><b>' + escapeHtml(L.survivedText(state)) + '</b></div><div><span>最終估值</span><b>' + money(state.stats.valuation) + '</b></div><div><span>現金</span><b>' + money(state.stats.cash) + '</b></div><div><span>演練點數</span><b>+' + earned + '</b></div></div>' + pointsBreakdownHtml() + triggerHtml() + '<p><b>總評：</b>' + roast() + '</p><div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap"><button id="copyShareBtn">複製戰報</button><button id="copyLogBtn">複製完整紀錄</button><button class="primary" id="againBtn">再開一局</button><button id="sameSeedBtn">同種子重播</button></div><textarea id="shareText" class="share-text" rows="4" readonly hidden></textarea><details class="review-more"><summary>展開本局紀錄</summary><div class="review">' + unifiedReview() + '</div></details></div>';
     }
 
     function pointsBreakdownHtml() {
@@ -5423,6 +5606,10 @@
       storage.removeItem(L.STORAGE_KEY);
       setState(freshState(els.seed.value), { newGame: true });
       clearCheer();
+    });
+
+    document.getElementById("hiddenCongratsClose").addEventListener("click", function () {
+      document.getElementById("hiddenCongrats").hidden = true;
     });
 
     els.guide.open = false;
